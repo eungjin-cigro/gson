@@ -1,0 +1,52 @@
+# ACC vs GitHub-hosted comparison (litmers research, item 533). Mirrors upstream build.yml job "build" (JDK 17).
+# setup-java cache: maven is replaced by an actions/cache on ~/.m2/repository with a per-repetition key.
+name: acc-bench
+on:
+  workflow_dispatch:
+    inputs:
+      sha: {description: upstream commit, required: true}
+      rep: {description: repetition id, required: true}
+      seq: {description: position in the commit sequence, required: true}
+permissions:
+  contents: read
+run-name: gson-build r${{ inputs.rep }} s${{ inputs.seq }} ${{ inputs.sha }}
+env:
+  MAVEN_ARGS: --show-version --batch-mode --no-transfer-progress
+jobs:
+  gson-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-acc-r${{ inputs.rep }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-acc-r${{ inputs.rep }}-
+      - name: build
+        shell: bash
+        run: |
+          mkdir -p /tmp/acc; set +e; start=$(date +%s.%N)
+          mvn verify javadoc:jar > /tmp/acc/build.log 2>&1
+          rc=$?; end=$(date +%s.%N); echo $rc > /tmp/acc/rc; echo "$start $end" > /tmp/acc/wall
+          sha256sum gson/target/gson-*.jar > /tmp/acc/result.txt 2>/dev/null
+          grep -E '^\[INFO\] Tests run:|^\[ERROR\] Tests run:' /tmp/acc/build.log | grep -v ' -- in ' | sed -E 's/, Time elapsed.*//' >> /tmp/acc/result.txt
+          java -version > /tmp/acc/toolversion 2>&1; nproc > /tmp/acc/nproc; tail -c 50000 /tmp/acc/build.log > /tmp/acc/log-tail.log; exit 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: acc-r${{ inputs.rep }}-s${{ inputs.seq }}
+          path: |
+            /tmp/acc/rc
+            /tmp/acc/wall
+            /tmp/acc/result.txt
+            /tmp/acc/toolversion
+            /tmp/acc/nproc
+            /tmp/acc/log-tail.log
+      - name: conclude
+        run: exit "$(cat /tmp/acc/rc)"
